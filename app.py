@@ -1,11 +1,14 @@
 # app.py
+import os
+import logging
+
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from kubernetes import client, config
+from kubernetes.config.config_exception import ConfigException
 import yaml as pyyaml
-import logging
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -14,6 +17,42 @@ app = FastAPI(title="Goblin Mapper K8S")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
+
+def load_k8s_config():
+    """Загружает конфиг K8s один раз при старте приложения."""
+    # 1. in-cluster (если работаем в поде)
+    try:
+        config.load_incluster_config()
+        logger.info("Using in-cluster configuration")
+        return
+    except ConfigException:
+        pass
+
+    # 2. KUBECONFIG (поддерживаем список путей через os.pathsep, как kubectl)
+    kubeconfig_env = os.environ.get("KUBECONFIG")
+    if kubeconfig_env:
+        paths = [p for p in kubeconfig_env.split(os.pathsep) if os.path.exists(p)]
+        if not paths:
+            raise FileNotFoundError(
+                f"KUBECONFIG={kubeconfig_env!r} — файл(ы) не найдены внутри контейнера"
+            )
+        logger.info(f"Loading kubeconfig from KUBECONFIG: {paths}")
+        config.load_kube_config(config_file=paths[0])
+        return
+
+    # 3. дефолтный путь ~/.kube/config
+    default_path = os.path.expanduser("~/.kube/config")
+    if not os.path.exists(default_path):
+        raise FileNotFoundError(
+            f"Kubeconfig не найден ни в KUBECONFIG, ни в {default_path}"
+        )
+    logger.info(f"Loading kubeconfig from default location: {default_path}")
+    config.load_kube_config(config_file=default_path)
+
+
+@app.on_event("startup")
+def _startup():
+    load_k8s_config()
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -25,10 +64,6 @@ def read_root():
 @app.get("/api/namespaces")
 def get_namespaces():
     try:
-        try:
-            config.load_incluster_config()
-        except config.ConfigException:
-            config.load_kube_config()
         core = client.CoreV1Api()
         ns_list = core.list_namespace().items
         pods = core.list_pod_for_all_namespaces().items
@@ -53,11 +88,6 @@ def get_namespaces():
 def get_resources(kind: str = Query(..., description="Resource kind")):
     """Список ресурсов заданного типа по всему кластеру. Грузится только по клику."""
     try:
-        try:
-            config.load_incluster_config()
-        except config.ConfigException:
-            config.load_kube_config()
-
         core = client.CoreV1Api()
         apps_v1 = client.AppsV1Api()
         net_v1 = client.NetworkingV1Api()
@@ -95,8 +125,14 @@ def get_resources(kind: str = Query(..., description="Resource kind")):
                     entry["phase"] = item.status.phase
                 if getattr(item.status, 'ready_replicas', None) is not None:
                     entry["ready"] = item.status.ready_replicas
+                elif getattr(item.status, 'number_ready', None) is not None:
+                    # DaemonSet
+                    entry["ready"] = item.status.number_ready
                 if getattr(item.status, 'replicas', None) is not None:
                     entry["replicas"] = item.status.replicas
+                elif getattr(item.status, 'desired_number_scheduled', None) is not None:
+                    # DaemonSet
+                    entry["replicas"] = item.status.desired_number_scheduled
             if hasattr(item, 'spec') and item.spec:
                 if getattr(item.spec, 'type', None):
                     entry["type"] = item.spec.type
@@ -316,10 +352,6 @@ def get_namespace_graph(ns: str = Query(...)):
 @app.get("/api/resource-details")
 def get_resource_details(ns: str, kind: str, name: str):
     try:
-        try:
-            config.load_incluster_config()
-        except config.ConfigException:
-            config.load_kube_config()
         api_client = client.ApiClient()
         obj = None
         if kind == "Deployment": obj = client.AppsV1Api().read_namespaced_deployment(name, ns)
