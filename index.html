@@ -320,7 +320,7 @@
                 const tH = 30 + tLines.length * 14 + 16;
                 const x1=s.x+160, y1=s.y+sH/2, x2=t.x, y2=t.y+tH/2;
                 svg+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="edge-line"/>`;
-                if(e.label && e.label!=='routes'){
+                if(e.label && e.label!=='routes' && e.label!=='/'){
                     const mx=(x1+x2)/2, my=Math.min(y1,y2)-12;
                     svg+=`<text x="${mx}" y="${my}" class="edge-label" text-anchor="middle">${esc(e.label)}</text>`;
                 }

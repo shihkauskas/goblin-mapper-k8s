@@ -199,13 +199,10 @@ def get_namespace_tree(ns: str = Query(...)):
 @app.get("/api/namespace-graph")
 def get_namespace_graph(ns: str = Query(...)):
     try:
-        try:
-            config.load_incluster_config()
-        except config.ConfigException:
-            config.load_kube_config()
         core = client.CoreV1Api()
         apps_v1 = client.AppsV1Api()
         net_v1 = client.NetworkingV1Api()
+
         ingresses = net_v1.list_namespaced_ingress(ns).items
         services = core.list_namespaced_service(ns).items
         deployments = apps_v1.list_namespaced_deployment(ns).items
@@ -216,37 +213,100 @@ def get_namespace_graph(ns: str = Query(...)):
         secrets = core.list_namespaced_secret(ns).items
         pvcs = core.list_namespaced_persistent_volume_claim(ns).items
 
+        service_names = {s.metadata.name for s in services}
+
         nodes, edges = [], []
+
         for i, ing in enumerate(ingresses):
-            nodes.append({"id": f"ing_{ing.metadata.name}", "label": ing.metadata.name, "type": "ingress", "x": 100, "y": 80 + i * 130})
+            nodes.append({
+                "id": f"ing_{ing.metadata.name}",
+                "label": ing.metadata.name,
+                "type": "ingress",
+                "x": 100,
+                "y": 80 + i * 130,
+            })
+
         for i, svc in enumerate(services):
-            nodes.append({"id": f"svc_{svc.metadata.name}", "label": svc.metadata.name, "type": "service", "x": 420, "y": 80 + i * 130})
+            nodes.append({
+                "id": f"svc_{svc.metadata.name}",
+                "label": svc.metadata.name,
+                "type": "service",
+                "x": 420,
+                "y": 80 + i * 130,
+            })
+
         all_workloads = []
-        for d in deployments: all_workloads.append({"kind": "Deployment", "obj": d})
-        for s in statefulsets: all_workloads.append({"kind": "StatefulSet", "obj": s})
-        for ds in daemonsets: all_workloads.append({"kind": "DaemonSet", "obj": ds})
+        for d in deployments:
+            all_workloads.append({"kind": "Deployment", "obj": d})
+        for s in statefulsets:
+            all_workloads.append({"kind": "StatefulSet", "obj": s})
+        for ds in daemonsets:
+            all_workloads.append({"kind": "DaemonSet", "obj": ds})
+
         for i, w in enumerate(all_workloads):
             kind, obj = w["kind"], w["obj"]
-            nodes.append({"id": f"workload_{kind}_{obj.metadata.name}", "label": obj.metadata.name, "type": "workload", "kind": kind, "x": 740, "y": 80 + i * 130})
+            nodes.append({
+                "id": f"workload_{kind}_{obj.metadata.name}",
+                "label": obj.metadata.name,
+                "type": "workload",
+                "kind": kind,
+                "x": 740,
+                "y": 80 + i * 130,
+            })
 
+        # Ingress -> Service
         for ing in ingresses:
-            if ing.spec.rules:
-                for rule in ing.spec.rules:
-                    if rule.http and rule.http.paths:
-                        for path in rule.http.paths:
-                            edges.append({"source": f"ing_{ing.metadata.name}", "target": f"svc_{path.backend.service.name}", "label": path.path})
+            if not ing.spec or not ing.spec.rules:
+                continue
+            for rule in ing.spec.rules:
+                if not rule.http or not rule.http.paths:
+                    continue
+                for path in rule.http.paths:
+                    backend_svc = None
+                    if getattr(path.backend, "service", None):
+                        backend_svc = path.backend.service.name
+
+                    # Если backend не Service или сервиса нет в неймспейсе — не рисуем ребро
+                    if not backend_svc or backend_svc not in service_names:
+                        continue
+
+                    # "/" как label только засоряет граф
+                    label = path.path if path.path and path.path != "/" else ""
+
+                    edges.append({
+                        "source": f"ing_{ing.metadata.name}",
+                        "target": f"svc_{backend_svc}",
+                        "label": label,
+                    })
+
+        # Service -> Workload по selector
         for svc in services:
             selector = svc.spec.selector or {}
-            if not selector: continue
+            if not selector:
+                continue
             for w in all_workloads:
                 obj = w["obj"]
+                if not obj.spec or not obj.spec.template or not obj.spec.template.metadata:
+                    continue
                 d_labels = obj.spec.template.metadata.labels or {}
                 if all(d_labels.get(k) == v for k, v in selector.items()):
-                    edges.append({"source": f"svc_{svc.metadata.name}", "target": f"workload_{w['kind']}_{obj.metadata.name}", "label": "routes"})
+                    edges.append({
+                        "source": f"svc_{svc.metadata.name}",
+                        "target": f"workload_{w['kind']}_{obj.metadata.name}",
+                        "label": "routes",
+                    })
 
-        stats = {"pods": len(pods), "services": len(services), "ingresses": len(ingresses),
-                 "deployments": len(deployments), "statefulsets": len(statefulsets), "daemonsets": len(daemonsets),
-                 "configmaps": len(configmaps), "secrets": len(secrets), "pvcs": len(pvcs)}
+        stats = {
+            "pods": len(pods),
+            "services": len(services),
+            "ingresses": len(ingresses),
+            "deployments": len(deployments),
+            "statefulsets": len(statefulsets),
+            "daemonsets": len(daemonsets),
+            "configmaps": len(configmaps),
+            "secrets": len(secrets),
+            "pvcs": len(pvcs),
+        }
         return {"namespace": ns, "nodes": nodes, "edges": edges, "stats": stats}
     except Exception as e:
         logger.error(f"❌ K8s error: {e}")
