@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+kubernetes==35.0.0
+pyyaml
+pytest
+httpx
+pytest-cov
