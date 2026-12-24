@@ -23,7 +23,7 @@ Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster'
 git clone https://github.com/shihkauskas/goblin-mapper-k8s.git
 cd goblin-mapper-k8s
 
-docker build -t goblin-mapper-k8s .
+docker build -f Docker/Dockerfile -t goblin-mapper-k8s .
 
 docker run --rm --name goblin-mapper-k8s \
   --network=host \
