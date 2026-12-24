@@ -2,7 +2,7 @@
 
 Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster's logical structure as an interactive graph — no sidecars, no DaemonSets, no CNI changes.
 
-!(img/main.png)
+![](img/resourses.png)
 
 ### ✨ Features
 
@@ -14,8 +14,8 @@ Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster'
 - **Works with any CNI** — Flannel, Calico, Cilium, whatever. We map declarative relationships, not packet flows
 - **Fully offline** — no CDN, no external calls, air-gap friendly
 
-!(img/map.png)
-!(img/description.png)
+![](img/map.png)
+![](img/description.png)
 
 ### 🚀 Quick Start
 
