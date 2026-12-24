@@ -1,4 +1,5 @@
 # 🧌 Goblin Mapper K8S
+[![codecov](https://codecov.io/gh/shihkauskas/goblin-mapper-k8s/branch/main/graph/badge.svg)](https://codecov.io/gh/shihkauskas/goblin-mapper-k8s)
 
 Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster's logical structure as an interactive graph — no sidecars, no DaemonSets, no CNI changes.
 
