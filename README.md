@@ -1,9 +1,10 @@
 # 🧌 Goblin Mapper K8S
 
-Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster's logical structure as an interactive cyberpunk graph — no sidecars, no DaemonSets, no CNI changes.
+Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster's logical structure as an interactive graph — no sidecars, no DaemonSets, no CNI changes.
 
+!(img/main.png)
 
-## ✨ Features
+### ✨ Features
 
 - **Interactive topology graph** — Ingress → Service → Workload, with pan/zoom/drag
 - **Namespace dependency tree** — drill into any namespace to see full hierarchy
@@ -13,25 +14,28 @@ Lightweight, zero-footprint Kubernetes topology mapper. Visualizes your cluster'
 - **Works with any CNI** — Flannel, Calico, Cilium, whatever. We map declarative relationships, not packet flows
 - **Fully offline** — no CDN, no external calls, air-gap friendly
 
-## 🚀 Quick Start
+!(img/map.png)
+!(img/description.png)
+
+### 🚀 Quick Start
 
 ```bash
 git clone https://github.com/shihkauskas/goblin-mapper-k8s.git
 cd goblin-mapper-k8s
 
-# Get the font (JetBrains Mono Nerd)
-mkdir -p fonts
-curl -L -o fonts/JetBrainsMonoNerdFont-Regular.ttf \
-  https://github.com/ryanoasis/nerd-fonts/raw/master/patched-fonts/JetBrainsMono/Ligatures/Regular/JetBrainsMonoNerdFont-Regular.ttf
-
 docker build -t goblin-mapper-k8s .
-docker run -d --name goblin-mapper-k8s \
-  -p 8080:8080 \
-  -v ~/.kube/config:/root/.kube/config:ro \
-  goblin-mapper-k8s
+
+docker run --rm --name goblin-mapper-k8s \
+  --network=host \
+  -v ~/.kube:/root/.kube:ro \
+  -e KUBECONFIG=/root/.kube/shturval-dev \
+  goblin-mapper-k8s:v1
+```
+
   
-🛡️ RBAC
+### 🛡️ RBAC
 Read-only. Minimum permissions:
+```yaml
 - apiGroups: [""]
   resources: ["namespaces","pods","services","configmaps","secrets","persistentvolumeclaims"]
   verbs: ["get","list"]
@@ -41,4 +45,4 @@ Read-only. Minimum permissions:
 - apiGroups: ["networking.k8s.io"]
   resources: ["ingresses"]
   verbs: ["get","list"]
-
+```
