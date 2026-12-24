@@ -112,10 +112,6 @@ def get_resources(kind: str = Query(..., description="Resource kind")):
 @app.get("/api/tree")
 def get_namespace_tree(ns: str = Query(...)):
     try:
-        try:
-            config.load_incluster_config()
-        except config.ConfigException:
-            config.load_kube_config()
         core = client.CoreV1Api()
         apps_v1 = client.AppsV1Api()
         net_v1 = client.NetworkingV1Api()
@@ -170,10 +166,25 @@ def get_namespace_tree(ns: str = Query(...)):
             kind, obj = w["kind"], w["obj"]
             key = f"{kind}/{obj.metadata.name}"
             wr = workload_resources.get(key, {})
+
+            # replicas и ready_replicas по-разному называются у разных kind
+            replicas = None
+            ready_replicas = None
+            if obj.spec and hasattr(obj.spec, "replicas"):
+                replicas = obj.spec.replicas
+            if obj.status:
+                if kind == "DaemonSet":
+                    # у DaemonSet нет replicas/ready_replicas
+                    replicas = getattr(obj.status, "desired_number_scheduled", None)
+                    ready_replicas = getattr(obj.status, "number_ready", None)
+                else:
+                    ready_replicas = getattr(obj.status, "ready_replicas", None)
+
             tree["workloads"].append({
-                "kind": kind, "name": obj.metadata.name,
-                "replicas": obj.spec.replicas if hasattr(obj.spec, 'replicas') else None,
-                "ready_replicas": obj.status.ready_replicas if obj.status else None,
+                "kind": kind,
+                "name": obj.metadata.name,
+                "replicas": replicas,
+                "ready_replicas": ready_replicas,
                 "pods": workload_pods.get(key, []),
                 "configmaps": list(wr.get("configmaps", set())),
                 "secrets": list(wr.get("secrets", set())),
