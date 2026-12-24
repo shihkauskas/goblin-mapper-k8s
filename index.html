@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Goblin Mapper K8S</title>
+<style>
+    @font-face {
+        font-family: 'NerdMono';
+        src: url('/static/JetBrainsMonoNerdFont-Regular.woff2') format('woff2'),
+             url('/static/JetBrainsMonoNerdFont-Regular.ttf') format('truetype');
+        font-weight: normal; font-style: normal;
+    }
+    :root {
+        --green:#00ff41; --soft-green:#b8ffd0; --yaml-green:#c8e8d0;
+        --red:#ff3b3b; --cyan:#00e5ff; --amber:#ffb300; --pink:#ff79c6;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; background:#050510; color:var(--green);
+        font-family: 'NerdMono', 'Fira Code', 'Cascadia Code', 'JetBrains Mono', monospace;
+        font-size: 15px; overflow:hidden;
+        display:flex; flex-direction:column; height:100vh; user-select:none;
+    }
+    body::before {
+        content:" "; position:fixed; inset:0; pointer-events:none; z-index:5;
+        background: linear-gradient(rgba(18,16,16,0) 50%, rgba(0,0,0,0.25) 50%),
+                    linear-gradient(90deg, rgba(255,0,0,0.05), rgba(0,255,0,0.02), rgba(0,0,255,0.05));
+        background-size: 100% 3px, 3px 100%;
+    }
+    #header { position:relative; z-index:6; padding:20px 24px; flex-shrink:0; }
+    h1 { margin:0; font-size:28px; letter-spacing:3px; font-weight:bold;
+         text-shadow: 0 0 12px var(--green), 0 0 24px rgba(0,255,65,0.5); }
+    .status { font-size:14px; color:var(--green); margin-top:8px; font-weight:bold; }
+
+    #main { display:flex; flex:1; overflow:hidden; position:relative; z-index:6; }
+
+    #graph-area { flex:1; overflow:hidden; position:relative; background: rgba(0,255,65,0.02); cursor: grab; }
+    #graph-area.panning { cursor: grabbing; }
+    #graph-svg-wrap { width:100%; height:100%; overflow:hidden; position:relative; }
+    #graph-svg { display:block; }
+    .node-rect { fill: rgba(0,255,65,0.08); stroke: var(--green); stroke-width: 2; cursor: move; }
+    .node-rect:hover { fill: rgba(0,255,65,0.2); }
+    .node-text { fill: var(--soft-green); font-family: 'NerdMono', monospace; font-size: 13px; font-weight: bold; pointer-events: none; }
+    .node-type { fill: var(--green); font-family: 'NerdMono', monospace; font-size: 10px; font-weight: bold; pointer-events: none; }
+    .edge-line { stroke: var(--green); stroke-width: 1.5; opacity: 0.6; pointer-events: none; }
+    .edge-label { fill: var(--cyan); font-family: 'NerdMono', monospace; font-size: 11px; font-weight: bold; opacity: 0.85; pointer-events: none; }
+
+    #tree-panel {
+        width:440px; flex-shrink:0; display:none;
+        background: rgba(5,5,16,0.98); border-left:3px solid var(--green);
+        overflow-y:auto; padding:20px;
+    }
+    #tree-panel.visible { display:block; }
+    #tree-title { font-size:20px; color:var(--green); margin-bottom:20px; letter-spacing:2px; font-weight:bold; }
+    .tree-node { margin-left:20px; padding:8px 12px; border-left:2px solid var(--green); position:relative; }
+    .tree-node::before { content:""; position:absolute; left:-2px; top:0; width:2px; height:100%; background:var(--green); }
+    .tree-node-label { font-size:14px; color:var(--soft-green); cursor:pointer; display:flex; align-items:center; gap:8px; font-weight:bold; }
+    .tree-node-label:hover { color:var(--green); }
+    .tree-children { margin-left:10px; }
+    .tree-meta { font-size:12px; color:#888; margin-top:4px; font-weight:bold; }
+    .tree-badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:11px; margin-left:6px; color:#000; font-weight:bold; background: var(--green); }
+    .section-title { font-size:13px; color:var(--green); letter-spacing:2px; margin:16px 0 8px 0; border-bottom:1px solid rgba(0,255,65,0.3); padding-bottom:4px; font-weight:bold; }
+
+    #grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:16px; padding: 10px 24px 10px; overflow-y:auto; flex:1; }
+    .card { border:2px solid var(--green); border-radius:12px; background: rgba(0,255,65,0.04); padding:16px; cursor:pointer; transition: transform .12s; }
+    .card:hover { transform: translateY(-3px); }
+    .card .ns { font-size:18px; color:var(--soft-green); word-break:break-all; font-weight:bold; }
+    .card .meta { margin-top:10px; font-size:13px; color:#9aa; display:flex; justify-content:space-between; font-weight:bold; }
+    .card .sub { font-size:11px; color:#666; margin-top:4px; word-break:break-all; }
+    .phase-Active { color:var(--green); }
+    .phase-Terminating { color:var(--red); }
+    .pods { color:var(--green); }
+    .empty { padding:40px; color:var(--red); }
+
+    /* Навигационная панель сущностей */
+    #entity-nav {
+        flex-shrink:0; padding:8px 24px;
+        background: rgba(0,255,65,0.03);
+        border-top:2px solid var(--green);
+        display:flex; flex-wrap:wrap; gap:6px; align-items:center;
+        z-index:6; position:relative;
+    }
+    #entity-nav .nav-label { font-size:11px; color:#888; margin-right:6px; font-weight:bold; }
+    .nav-chip {
+        border:1px solid rgba(0,255,65,0.5); border-radius:4px;
+        padding:3px 10px; cursor:pointer;
+        background: rgba(0,255,65,0.04);
+        font-size:11px; font-weight:bold;
+        color:var(--soft-green);
+        transition: background .12s, color .12s;
+        white-space:nowrap;
+    }
+    .nav-chip:hover { background: rgba(0,255,65,0.2); color:var(--green); }
+    .nav-chip.active { background: var(--green); color:#000; }
+
+    #back-btn { position:absolute; top:20px; left:20px; z-index:10; background:none; border:2px solid var(--green); color:var(--green); padding:8px 16px; cursor:pointer; font-family:'NerdMono',monospace; font-size:14px; font-weight:bold; display:none; }
+    #back-btn:hover { background:var(--green); color:#000; }
+    #zoom-hint { position:absolute; bottom:10px; left:10px; z-index:10; font-size:12px; color:#555; display:none; }
+
+    /* Модалка */
+    #modal-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:200; justify-content:center; align-items:center; }
+    #modal-overlay.open { display:flex; }
+    #modal {
+        background:#050510; border:2px solid var(--green); border-radius:12px;
+        width:760px; max-width:92vw; max-height:88vh; overflow:auto; padding:24px;
+        box-shadow: 0 0 30px rgba(0,255,65,0.35), inset 0 0 20px rgba(0,255,65,0.05);
+    }
+    #modal-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid rgba(0,255,65,0.3); }
+    #modal-title { font-size:20px; font-weight:bold; color:var(--green); word-break:break-all; }
+    #modal-close { background:none; border:2px solid var(--red); color:var(--red); width:34px; height:34px; border-radius:50%; cursor:pointer; font-weight:bold; font-family:'NerdMono',monospace; font-size:16px; flex-shrink:0; margin-left:12px; }
+    #modal-close:hover { background:var(--red); color:#000; }
+    #modal-desc { font-size:14px; line-height:1.9; }
+    #modal-desc .row { display:flex; gap:10px; }
+    #modal-desc .key { color:#888; min-width:160px; }
+    #modal-desc .val { color:var(--soft-green); word-break:break-all; }
+    #btn-yaml { background:none; border:2px solid var(--green); color:var(--green); padding:8px 16px; cursor:pointer; font-family:'NerdMono',monospace; font-weight:bold; font-size:14px; margin-top:16px; }
+    #btn-yaml:hover { background:var(--green); color:#000; }
+    #modal-yaml { display:none; background:#0a0a1a; border:1px solid var(--green); padding:14px; border-radius:8px; margin-top:12px; overflow:auto; font-size:14px; color:var(--yaml-green); max-height:480px; white-space: pre; font-family:'NerdMono',monospace; line-height:1.6; }
+
+    .y-key { color: var(--green); font-weight:bold; }
+    .y-colon { color: var(--green); }
+    .y-str { color: var(--cyan); }
+    .y-num { color: var(--amber); }
+    .y-bool { color: var(--pink); }
+    .y-com { color: #5a5a5a; font-style: italic; }
+    .y-dash { color: var(--green); font-weight:bold; }
+    .y-val { color: var(--yaml-green); }
+    .y-list { color: var(--cyan); }
+</style>
+</head>
+<body>
+<div id="header">
+    <h1>GOBLIN MAPPER K8S</h1>
+    <div class="status" id="status">[INITIALIZING NEURAL LINK...]</div>
+</div>
+
+<div id="main">
+    <div id="graph-area">
+        <button id="back-btn" onclick="goHome()">[ BACK ]</button>
+        <div id="grid"></div>
+        <div id="graph-svg-wrap" style="display:none;"><svg id="graph-svg"></svg></div>
+        <div id="zoom-hint">WHEEL: zoom | DRAG BG: pan | DRAG NODE: move | CLICK NODE: details</div>
+    </div>
+    <div id="tree-panel">
+        <div id="tree-title"></div>
+        <div id="tree-content"></div>
+    </div>
+</div>
+
+<!-- Навигационная панель сущностей -->
+<div id="entity-nav">
+    <span class="nav-label">RESOURCES:</span>
+    <div class="nav-chip" onclick="showResourceList('Namespace')">NS</div>
+    <div class="nav-chip" onclick="showResourceList('Pod')">POD</div>
+    <div class="nav-chip" onclick="showResourceList('Service')">SVC</div>
+    <div class="nav-chip" onclick="showResourceList('Ingress')">ING</div>
+    <div class="nav-chip" onclick="showResourceList('Deployment')">DEP</div>
+    <div class="nav-chip" onclick="showResourceList('StatefulSet')">STS</div>
+    <div class="nav-chip" onclick="showResourceList('DaemonSet')">DS</div>
+    <div class="nav-chip" onclick="showResourceList('ConfigMap')">CM</div>
+    <div class="nav-chip" onclick="showResourceList('Secret')">SEC</div>
+    <div class="nav-chip" onclick="showResourceList('PVC')">PVC</div>
+</div>
+
+<!-- Модалка ресурса -->
+<div id="modal-overlay">
+    <div id="modal">
+        <div id="modal-header">
+            <div id="modal-title"></div>
+            <button id="modal-close">X</button>
+        </div>
+        <div id="modal-desc"></div>
+        <button id="btn-yaml">[ SHOW YAML ]</button>
+        <pre id="modal-yaml"></pre>
+    </div>
+</div>
+
+<script>
+    const statusEl = document.getElementById('status');
+    const grid = document.getElementById('grid');
+    const graphSvgWrap = document.getElementById('graph-svg-wrap');
+    const graphSvg = document.getElementById('graph-svg');
+    const treePanel = document.getElementById('tree-panel');
+    const treeTitle = document.getElementById('tree-title');
+    const treeContent = document.getElementById('tree-content');
+    const backBtn = document.getElementById('back-btn');
+    const graphArea = document.getElementById('graph-area');
+    const zoomHint = document.getElementById('zoom-hint');
+    const modalOverlay = document.getElementById('modal-overlay');
+    const modalTitle = document.getElementById('modal-title');
+    const modalDesc = document.getElementById('modal-desc');
+    const modalYaml = document.getElementById('modal-yaml');
+    const btnYaml = document.getElementById('btn-yaml');
+    const modalClose = document.getElementById('modal-close');
+    const navChips = document.querySelectorAll('.nav-chip');
+
+    // Состояния: 'home' | 'resource-list' | 'namespace-detail'
+    let viewState = 'home';
+    let currentNs = null, graphData = null, currentListKind = null;
+    let viewTransform = { x: 0, y: 0, scale: 1 };
+    let isPanning = false, isDraggingNode = false, dragNodeId = null;
+    let dragStart = {x:0,y:0}, panStart = {x:0,y:0}, transformStart = {x:0,y:0}, mouseMoved = false;
+
+    function truncate(s, m) { return s.length > m ? s.substring(0, m-2)+'..' : s; }
+    function applyTransform() { graphSvg.setAttribute('transform', `translate(${viewTransform.x},${viewTransform.y}) scale(${viewTransform.scale})`); }
+    function screenToSvg(sx, sy) {
+        const r = graphSvgWrap.getBoundingClientRect();
+        return { x: (sx - r.left - viewTransform.x)/viewTransform.scale, y: (sy - r.top - viewTransform.y)/viewTransform.scale };
+    }
+
+    // ===== Перенос слов в узлах графа =====
+    function wrapLabel(text, maxPerLine) {
+        const parts = text.split(/(?=[-_])/);
+        const lines = [];
+        let cur = '';
+        for (const p of parts) {
+            if (cur && (cur + p).length > maxPerLine) { lines.push(cur); cur = p; }
+            else { cur += p; }
+        }
+        if (cur) lines.push(cur);
+        return lines.flatMap(l => {
+            if (l.length <= maxPerLine) return [l];
+            const out = [];
+            for (let i = 0; i < l.length; i += maxPerLine) out.push(l.substring(i, i + maxPerLine));
+            return out;
+        });
+    }
+
+    // ===== Подсветка YAML =====
+    function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+    function findComment(line){
+        let inS=false, inD=false;
+        for(let i=0;i<line.length;i++){
+            const c=line[i];
+            if(c==='"'&&!inS) inD=!inD;
+            else if(c==="'"&&!inD) inS=!inS;
+            else if(c==='#'&&!inS&&!inD){ if(i===0||/\s/.test(line[i-1])) return i; }
+        }
+        return -1;
+    }
+    function hlValue(v){
+        if(!v) return '';
+        let m = v.match(/^(\s*)("[^"]*"|'[^']*')(\s*)$/);
+        if(m) return m[1]+`<span class="y-str">${m[2]}</span>`+m[3];
+        if(/^\s*(true|false|null|yes|no|~)\s*$/i.test(v)) return `<span class="y-bool">${v.trim()}</span>`;
+        if(/^\s*-?\d+(\.\d+)?(e[+-]?\d+)?\s*$/i.test(v)) return `<span class="y-num">${v.trim()}</span>`;
+        m = v.match(/^(\s*)(\[.*\])(\s*)$/);
+        if(m) return m[1]+`<span class="y-list">${m[2]}</span>`+m[3];
+        m = v.match(/^(\s*)(.*?)(\s*)$/);
+        if(m) return m[1]+`<span class="y-val">${m[2]}</span>`+m[3];
+        return v;
+    }
+    function highlightYaml(text){
+        return text.split('\n').map(line=>{
+            const ci = findComment(line);
+            const comment = ci>=0 ? `<span class="y-com">${esc(line.slice(ci))}</span>` : '';
+            const body = ci>=0 ? line.slice(0,ci) : line;
+            let m = body.match(/^(\s*)(-\s+)?([\w.\-\/]+)(:)(.*)$/);
+            if(m){
+                return m[1] + (m[2]?`<span class="y-dash">-</span> `:'') +
+                       `<span class="y-key">${esc(m[3])}</span><span class="y-colon">:</span>` + hlValue(esc(m[5])) + comment;
+            }
+            m = body.match(/^(\s*)(-\s+)(.*)$/);
+            if(m){
+                return m[1]+`<span class="y-dash">-</span> `+hlValue(esc(m[3]))+comment;
+            }
+            return esc(body)+comment;
+        }).join('\n');
+    }
+
+    // ===== Модалка ресурса =====
+    function openResourceModal(ns, kind, name){
+        modalTitle.innerText = `${kind}: ${ns}/${name}`;
+        modalDesc.innerHTML = '[LOADING...]';
+        modalYaml.style.display='none'; modalYaml.innerHTML='';
+        btnYaml.innerText = '[ SHOW YAML ]';
+        modalOverlay.classList.add('open');
+        fetch(`/api/resource-details?ns=${encodeURIComponent(ns)}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`)
+            .then(r=>r.json())
+            .then(d=>{
+                if(d.error) throw new Error(d.error);
+                let html='';
+                for(const [k,v] of Object.entries(d.description)){
+                    html += `<div class="row"><span class="key">${k}:</span><span class="val">${v}</span></div>`;
+                }
+                modalDesc.innerHTML = html;
+                modalYaml.innerHTML = highlightYaml(d.yaml);
+            })
+            .catch(e=>{ modalDesc.innerHTML = `<div style="color:var(--red);">[ERROR: ${e.message}]</div>`; });
+    }
+
+    function closeModal(){ modalOverlay.classList.remove('open'); }
+    btnYaml.onclick = ()=>{
+        if(modalYaml.style.display==='none'){ modalYaml.style.display='block'; btnYaml.innerText='[ HIDE YAML ]'; }
+        else { modalYaml.style.display='none'; btnYaml.innerText='[ SHOW YAML ]'; }
+    };
+    modalClose.onclick = closeModal;
+    modalOverlay.onclick = (e)=>{ if(e.target===modalOverlay) closeModal(); };
+
+    // ===== Граф =====
+    function redrawGraph(){
+        if(!graphData) return;
+        const nodes=graphData.nodes, edges=graphData.edges;
+        let maxX=900, maxY=600;
+        for(const n of nodes){
+            const lines = wrapLabel(n.label, 14);
+            const h = 30 + lines.length * 14 + 16;
+            if(n.x+180>maxX) maxX=n.x+180;
+            if(n.y+h>maxY) maxY=n.y+h;
+        }
+        graphSvg.setAttribute('width',maxX); graphSvg.setAttribute('height',maxY);
+        let svg='';
+        for(const e of edges){
+            const s=nodes.find(n=>n.id===e.source), t=nodes.find(n=>n.id===e.target);
+            if(s&&t){
+                const sLines = wrapLabel(s.label, 14);
+                const sH = 30 + sLines.length * 14 + 16;
+                const tLines = wrapLabel(t.label, 14);
+                const tH = 30 + tLines.length * 14 + 16;
+                const x1=s.x+160, y1=s.y+sH/2, x2=t.x, y2=t.y+tH/2;
+                svg+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="edge-line"/>`;
+                if(e.label && e.label!=='routes'){
+                    const mx=(x1+x2)/2, my=Math.min(y1,y2)-12;
+                    svg+=`<text x="${mx}" y="${my}" class="edge-label" text-anchor="middle">${esc(e.label)}</text>`;
+                }
+            }
+        }
+        for(const n of nodes){
+            const lines = wrapLabel(n.label, 14);
+            const h = 30 + lines.length * 14 + 16;
+            const kind = n.type==='workload'?(n.kind||'Deployment'):n.type==='ingress'?'Ingress':'Service';
+            svg+=`<g class="node-group" data-id="${n.id}" data-ns="${currentNs}" data-kind="${kind}" data-name="${n.label}">`;
+            svg+=`<rect x="${n.x}" y="${n.y}" width="160" height="${h}" rx="8" class="node-rect"/>`;
+            const startY = n.y + 18;
+            for(let i=0;i<lines.length;i++){
+                svg+=`<text x="${n.x+80}" y="${startY + i*14}" class="node-text" text-anchor="middle">${esc(lines[i])}</text>`;
+            }
+            svg+=`<text x="${n.x+80}" y="${n.y+h-6}" class="node-type" text-anchor="middle">${n.type.toUpperCase()}</text>`;
+            svg+=`</g>`;
+        }
+        graphSvg.innerHTML=svg; applyTransform();
+    }
+
+    graphSvgWrap.addEventListener('wheel',(e)=>{
+        e.preventDefault();
+        const d=e.deltaY>0?0.9:1.1, r=graphSvgWrap.getBoundingClientRect();
+        const mx=e.clientX-r.left, my=e.clientY-r.top;
+        viewTransform.x=mx-(mx-viewTransform.x)*d; viewTransform.y=my-(my-viewTransform.y)*d;
+        viewTransform.scale=Math.max(0.2,Math.min(3,viewTransform.scale*d)); applyTransform();
+    },{passive:false});
+
+    graphSvgWrap.addEventListener('mousedown',(e)=>{
+        mouseMoved=false;
+        const g=e.target.closest('.node-group');
+        if(g){ isDraggingNode=true; dragNodeId=g.dataset.id; const p=screenToSvg(e.clientX,e.clientY); const n=graphData.nodes.find(x=>x.id===dragNodeId); dragStart={x:p.x-n.x,y:p.y-n.y}; }
+        else { isPanning=true; panStart={x:e.clientX,y:e.clientY}; transformStart={x:viewTransform.x,y:viewTransform.y}; graphArea.classList.add('panning'); }
+    });
+    window.addEventListener('mousemove',(e)=>{
+        if(Math.abs(e.clientX-panStart.x)>3||Math.abs(e.clientY-panStart.y)>3) mouseMoved=true;
+        if(isDraggingNode&&dragNodeId){ const p=screenToSvg(e.clientX,e.clientY); const n=graphData.nodes.find(x=>x.id===dragNodeId); n.x=p.x-dragStart.x; n.y=p.y-dragStart.y; redrawGraph(); }
+        else if(isPanning){ viewTransform.x=transformStart.x+(e.clientX-panStart.x); viewTransform.y=transformStart.y+(e.clientY-panStart.y); applyTransform(); }
+    });
+    window.addEventListener('mouseup',(e)=>{
+        if(isDraggingNode&&dragNodeId&&!mouseMoved){ const g=e.target.closest('.node-group'); if(g) openResourceModal(g.dataset.ns,g.dataset.kind,g.dataset.name); }
+        isPanning=false; isDraggingNode=false; dragNodeId=null; graphArea.classList.remove('panning');
+    });
+
+    // ===== Навигация =====
+    function setActiveChip(kind) {
+        navChips.forEach(c => c.classList.toggle('active', c.innerText === kind || (kind === 'StatefulSet' && c.innerText === 'STS') || (kind === 'DaemonSet' && c.innerText === 'DS') || (kind === 'ConfigMap' && c.innerText === 'CM') || (kind === 'Secret' && c.innerText === 'SEC')));
+    }
+    function clearActiveChip() { navChips.forEach(c => c.classList.remove('active')); }
+
+    // ===== Загрузка неймспейсов (главная) =====
+    fetch('/api/namespaces').then(r=>r.json()).then(d=>{
+        if(d.error) throw new Error(d.error);
+        const list=d.namespaces||[];
+        statusEl.innerText=`[LINK ESTABLISHED: ${list.length} NAMESPACES]`;
+        if(!list.length){ grid.innerHTML='<div class="empty">[NO NAMESPACES FOUND]</div>'; return; }
+        list.sort((a,b)=>b.pods-a.pods);
+        for(const ns of list){
+            const c=document.createElement('div'); c.className='card';
+            c.innerHTML=`<div class="ns">${ns.name}</div><div class="meta"><span class="phase-${ns.phase}">[ ${ns.phase} ]</span><span class="pods">pods: ${ns.pods}</span></div>`;
+            c.onclick=()=>enterNamespace(ns.name); grid.appendChild(c);
+        }
+    }).catch(e=>{ statusEl.innerText=`[CONNECTION FAILED: ${e.message}]`; statusEl.style.color='#ff3b3b'; });
+
+    // ===== Страница списка ресурсов одного типа =====
+    function showResourceList(kind) {
+        viewState = 'resource-list';
+        currentListKind = kind;
+        setActiveChip(kind);
+
+        grid.style.display = 'grid';
+        graphSvgWrap.style.display = 'none';
+        backBtn.style.display = 'block';
+        zoomHint.style.display = 'none';
+        treePanel.classList.remove('visible');
+        treeTitle.innerText = '';
+        treeContent.innerHTML = '';
+
+        statusEl.innerText = `[LOADING ${kind.toUpperCase()}...]`;
+        grid.innerHTML = '<div class="empty" style="color:var(--green);">[SCANNING CLUSTER...]</div>';
+
+        fetch(`/api/resources?kind=${encodeURIComponent(kind)}`)
+            .then(r=>r.json())
+            .then(d=>{
+                if(d.error) throw new Error(d.error);
+                const list = d.resources || [];
+                statusEl.innerText = `[${kind.toUpperCase()}: ${list.length} RESOURCES]`;
+
+                if (!list.length) {
+                    grid.innerHTML = `<div class="empty">[NO ${kind.toUpperCase()} FOUND]</div>`;
+                    return;
+                }
+
+                // Группируем по неймспейсам
+                const byNs = {};
+                for (const r of list) {
+                    const ns = r.namespace || '-';
+                    (byNs[ns] = byNs[ns] || []).push(r);
+                }
+                const sortedNs = Object.keys(byNs).sort((a,b) => byNs[b].length - byNs[a].length);
+
+                grid.innerHTML = '';
+                for (const ns of sortedNs) {
+                    // Заголовок неймспейса
+                    const header = document.createElement('div');
+                    header.style.cssText = 'grid-column: 1/-1; font-size:13px; color:var(--green); font-weight:bold; margin-top:10px; padding-bottom:4px; border-bottom:1px solid rgba(0,255,65,0.3); letter-spacing:2px;';
+                    header.innerText = `[ ${ns} ] — ${byNs[ns].length}`;
+                    grid.appendChild(header);
+
+                    for (const r of byNs[ns]) {
+                        const c = document.createElement('div');
+                        c.className = 'card';
+                        let meta = '';
+                        if (r.phase) meta += `<span class="phase-${r.phase}">[ ${r.phase} ]</span>`;
+                        if (r.type) meta += `<span>[ ${r.type} ]</span>`;
+                        if (r.ready !== undefined) meta += `<span>[ ${r.ready}/${r.replicas ?? '?'} ]</span>`;
+                        c.innerHTML = `<div class="ns">${r.name}</div>${meta ? `<div class="meta">${meta}</div>` : ''}`;
+                        const resNs = ns === '-' ? r.name : ns; // для Namespace name=namespace
+                        const resKind = kind === 'Namespace' ? 'Namespace' : kind;
+                        const resName = kind === 'Namespace' ? r.name : r.name;
+                        c.onclick = () => openResourceModal(resNs, resKind, resName);
+                        grid.appendChild(c);
+                    }
+                }
+            })
+            .catch(e=>{
+                grid.innerHTML = `<div class="empty">[ERROR: ${e.message}]</div>`;
+                statusEl.innerText = `[ERROR: ${e.message}]`;
+            });
+    }
+
+    // ===== Вход в неймспейс (детали + граф) =====
+    function enterNamespace(ns){
+        viewState = 'namespace-detail';
+        currentNs = ns;
+        clearActiveChip();
+        statusEl.innerText=`[ENTERING: ${ns}...]`;
+        treeTitle.innerText=`[ ${ns} ]`;
+        grid.style.display='none';
+        graphSvgWrap.style.display='block';
+        backBtn.style.display='block';
+        zoomHint.style.display='block';
+        treePanel.classList.add('visible');
+        graphSvg.innerHTML='<text x="450" y="300" fill="#00ff41" font-size="18" font-weight="bold" text-anchor="middle">[SCANNING...]</text>';
+        treeContent.innerHTML='<div style="color:var(--green);">[SCANNING...]</div>';
+        viewTransform={x:0,y:0,scale:1};
+        Promise.all([
+            fetch(`/api/namespace-graph?ns=${encodeURIComponent(ns)}`).then(r=>r.json()),
+            fetch(`/api/tree?ns=${encodeURIComponent(ns)}`).then(r=>r.json())
+        ]).then(([g,t])=>{
+            if(g.error) throw new Error(g.error); if(t.error) throw new Error(t.error);
+            graphData=g; redrawGraph(); renderTree(t.tree,ns);
+            const s=g.stats||{}, p=[];
+            if(s.pods)p.push(`pods: ${s.pods}`); if(s.services)p.push(`services: ${s.services}`);
+            if(s.deployments)p.push(`deployments: ${s.deployments}`); if(s.statefulsets)p.push(`statefulsets: ${s.statefulsets}`);
+            if(s.daemonsets)p.push(`daemonsets: ${s.daemonsets}`); if(s.ingresses)p.push(`ingresses: ${s.ingresses}`);
+            if(s.configmaps)p.push(`configmaps: ${s.configmaps}`); if(s.secrets)p.push(`secrets: ${s.secrets}`);
+            if(s.pvcs)p.push(`pvcs: ${s.pvcs}`);
+            statusEl.innerText=`[NAMESPACE: ${ns} | ${p.join(', ')}]`;
+        }).catch(e=>{
+            graphSvg.innerHTML=`<text x="450" y="300" fill="#ff3b3b" font-size="18" font-weight="bold" text-anchor="middle">[ERROR: ${e.message}]</text>`;
+            treeContent.innerHTML=`<div style="color:var(--red);">[ERROR: ${e.message}]</div>`;
+        });
+    }
+
+    // ===== Возврат домой =====
+    function goHome(){
+        viewState = 'home';
+        currentNs = null; graphData = null; currentListKind = null;
+        clearActiveChip();
+        grid.style.display='grid';
+        graphSvgWrap.style.display='none';
+        backBtn.style.display='none';
+        zoomHint.style.display='none';
+        treePanel.classList.remove('visible');
+        treeTitle.innerText=''; treeContent.innerHTML='';
+        statusEl.innerText=`[LINK ESTABLISHED]`;
+        // Перезагружаем неймспейсы
+        grid.innerHTML = '';
+        fetch('/api/namespaces').then(r=>r.json()).then(d=>{
+            if(d.error) throw new Error(d.error);
+            const list=d.namespaces||[];
+            if(!list.length){ grid.innerHTML='<div class="empty">[NO NAMESPACES FOUND]</div>'; return; }
+            list.sort((a,b)=>b.pods-a.pods);
+            for(const ns of list){
+                const c=document.createElement('div'); c.className='card';
+                c.innerHTML=`<div class="ns">${ns.name}</div><div class="meta"><span class="phase-${ns.phase}">[ ${ns.phase} ]</span><span class="pods">pods: ${ns.pods}</span></div>`;
+                c.onclick=()=>enterNamespace(ns.name); grid.appendChild(c);
+            }
+        }).catch(e=>{ statusEl.innerText=`[ERROR: ${e.message}]`; });
+    }
+
+    // ===== Дерево неймспейса =====
+    function renderTree(tree, ns){
+        let html='';
+        if(tree.ingresses.length){
+            html+='<div class="section-title">INGRESSES</div>';
+            for(const ing of tree.ingresses){
+                html+=`<div class="tree-node"><div class="tree-node-label" onclick="openResourceModal('${ns}','Ingress','${ing.name}')">${ing.name}<span class="tree-badge">INGRESS</span></div>`;
+                for(const host of ing.hosts){
+                    html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:12px;">${host.host}</div><div class="tree-children">`;
+                    for(const path of host.paths) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:11px;">${path.path} -> ${path.service}</div></div>`;
+                    html+='</div></div>';
+                }
+                html+='</div>';
+            }
+        }
+        if(tree.services.length){
+            html+='<div class="section-title">SERVICES</div>';
+            for(const svc of tree.services){
+                html+=`<div class="tree-node"><div class="tree-node-label" onclick="openResourceModal('${ns}','Service','${svc.name}')">${svc.name}<span class="tree-badge">${svc.type}</span></div><div class="tree-children">`;
+                for(const port of svc.ports) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:11px;">${port.port}:${port.target_port}/${port.protocol}</div></div>`;
+                html+='</div></div>';
+            }
+        }
+        if(tree.workloads.length){
+            html+='<div class="section-title">WORKLOADS</div>';
+            for(const w of tree.workloads){
+                const rep=w.replicas!==null?`${w.ready_replicas||0}/${w.replicas}`:'N/A';
+                html+=`<div class="tree-node"><div class="tree-node-label" onclick="openResourceModal('${ns}','${w.kind}','${w.name}')">${w.name}<span class="tree-badge">${w.kind.toUpperCase()}</span></div>`;
+                html+=`<div class="tree-meta">Replicas: ${rep}</div><div class="tree-children">`;
+                if(w.pods.length){
+                    html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:12px;">PODS (${w.pods.length})</div><div class="tree-children">`;
+                    for(const pod of w.pods.slice(0,10)) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:10px;" onclick="openResourceModal('${ns}','Pod','${pod}')"><span class="tree-badge">POD</span>${pod}</div></div>`;
+                    if(w.pods.length>10) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:10px; color:#666;">...and ${w.pods.length-10} more</div></div>`;
+                    html+='</div></div>';
+                }
+                if(w.configmaps.length){ html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:12px;">CONFIGMAPS</div><div class="tree-children">`; for(const cm of w.configmaps) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:10px;" onclick="openResourceModal('${ns}','ConfigMap','${cm}')"><span class="tree-badge">CM</span>${cm}</div></div>`; html+='</div></div>'; }
+                if(w.secrets.length){ html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:12px;">SECRETS</div><div class="tree-children">`; for(const sec of w.secrets) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:10px;" onclick="openResourceModal('${ns}','Secret','${sec}')"><span class="tree-badge">SEC</span>${sec}</div></div>`; html+='</div></div>'; }
+                if(w.pvcs.length){ html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:12px;">PVCS</div><div class="tree-children">`; for(const pvc of w.pvcs) html+=`<div class="tree-node"><div class="tree-node-label" style="font-size:10px;" onclick="openResourceModal('${ns}','PVC','${pvc}')"><span class="tree-badge">PVC</span>${pvc}</div></div>`; html+='</div></div>'; }
+                html+='</div></div>';
+            }
+        }
+        if(!html) html='<div style="color:#666; padding:20px;">[NO RESOURCES FOUND]</div>';
+        treeContent.innerHTML=html;
+    }
+</script>
+</body>
+</html>
